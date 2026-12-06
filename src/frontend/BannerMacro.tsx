@@ -67,17 +67,18 @@ export const BannerMacro: React.FC = () => {
     <Box xcss={bannerStyle}>
       <Stack space="space.100">
         <Inline spread="space-between" alignBlock="center" shouldWrap>
-          <Inline space="space.100" alignBlock="center">
-            <Heading as="h4">Controlled SOP Attestation</Heading>
-            <Lozenge appearance={stateBadge.appearance}>{stateBadge.label}</Lozenge>
-            <Lozenge appearance={sodBadge.appearance}>{sodBadge.label}</Lozenge>
-            <Lozenge appearance={data.chainValid ? 'success' : 'removed'}>
-              {data.chainValid ? `LEDGER VALID (${data.ledgerCount})` : 'CHAIN ALERT'}
-            </Lozenge>
-          </Inline>
+          <Heading as="h4">Controlled SOP Attestation</Heading>
           <Text>
             Controlled Version: v{data.version} | Score: {data.score}/100
           </Text>
+        </Inline>
+
+        <Inline space="space.075" alignBlock="center" shouldWrap>
+          <Lozenge appearance={stateBadge.appearance}>{stateBadge.label}</Lozenge>
+          <Lozenge appearance={sodBadge.appearance}>{sodBadge.label}</Lozenge>
+          <Lozenge appearance={data.chainValid ? 'success' : 'removed'}>
+            {data.chainValid ? `LEDGER VALID (${data.ledgerCount})` : 'CHAIN ALERT'}
+          </Lozenge>
         </Inline>
 
         <Text>

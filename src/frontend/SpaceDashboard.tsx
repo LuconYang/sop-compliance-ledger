@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Badge,
   Box,
   Button,
   Code,
@@ -140,8 +139,8 @@ export const SpaceDashboard: React.FC = () => {
       { key: 'state', content: 'Compliance State' },
       { key: 'score', content: 'Score' },
       { key: 'sod', content: 'Four-Eyes SoD' },
-      { key: 'capa', content: 'Open CAPAs' },
-      { key: 'ledger', content: 'Hash-Chain Integrity' },
+      { key: 'capa', content: 'CAPAs' },
+      { key: 'ledger', content: 'Ledger' },
     ],
   };
 
@@ -168,7 +167,7 @@ export const SpaceDashboard: React.FC = () => {
         },
         {
           key: 'score',
-          content: <Badge>{row.score}%</Badge>,
+          content: <Text>{row.score}/100</Text>,
         },
         {
           key: 'sod',
@@ -200,24 +199,25 @@ export const SpaceDashboard: React.FC = () => {
     <Box padding="space.300">
       <Stack space="space.250">
         {/* Title & Runs on Atlassian Badge */}
-        <Inline spread="space-between" alignBlock="center">
-          <Stack space="space.050">
+        <Inline spread="space-between" alignBlock="start" shouldWrap>
+          <Stack space="space.075">
             <Heading as="h2">SOP Compliance Ledger -- {data.spaceName}</Heading>
             <Text>
               Deterministic regulatory governance, Teamwork Graph impact tracing, and
               SHA-256 cryptographic audit evidence.
             </Text>
+            <TagGroup>
+              <Tag text="Runs on Atlassian (Zero Egress)" color="greenLight" />
+              <Tag text="Teamwork Graph Connected" color="blueLight" />
+            </TagGroup>
           </Stack>
-          <Inline space="space.100">
-            <Tag text="Runs on Atlassian (Zero Egress)" color="greenLight" />
-            <Button
-              appearance="subtle"
-              isDisabled={loading}
-              onClick={() => void loadDashboard()}
-            >
-              {loading ? 'Refreshing...' : 'Refresh Matrix'}
-            </Button>
-          </Inline>
+          <Button
+            appearance="subtle"
+            isDisabled={loading}
+            onClick={() => void loadDashboard()}
+          >
+            {loading ? 'Refreshing...' : 'Refresh Matrix'}
+          </Button>
         </Inline>
 
         {errorMsg ? (
