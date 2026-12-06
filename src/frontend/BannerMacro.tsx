@@ -79,6 +79,11 @@ export const BannerMacro: React.FC = () => {
           <Lozenge appearance={data.chainValid ? 'success' : 'removed'}>
             {data.chainValid ? `LEDGER VALID (${data.ledgerCount})` : 'CHAIN ALERT'}
           </Lozenge>
+          {data.cascadingRiskCount > 0 ? (
+            <Lozenge appearance="removed">
+              CASCADING RISK ({data.cascadingRiskCount})
+            </Lozenge>
+          ) : null}
         </Inline>
 
         <Text>
@@ -87,11 +92,17 @@ export const BannerMacro: React.FC = () => {
           <Code>{shortHash(data.headHash, 16)}</Code>
         </Text>
 
+        {data.driftDiffSummary ? (
+          <Text>Clause Drift Delta: {data.driftDiffSummary}</Text>
+        ) : null}
+
         <Text>
           {data.latestAttestation
             ? `Last Attested: v${data.latestAttestation.pageVersion} by ${data.latestAttestation.actorDisplayName} on ${shortIso(data.latestAttestation.timestamp)}`
             : 'Not yet attested for current version -- open SOP Compliance byline to complete four-eyes review.'}
-          {data.nextReviewDueAt ? ` | Next Review Due: ${shortIso(data.nextReviewDueAt)}` : ''}
+          {data.nextReviewDueAt
+            ? ` | Next Review Due: ${shortIso(data.nextReviewDueAt)}`
+            : ''}
         </Text>
 
         <TagGroup>
@@ -99,14 +110,17 @@ export const BannerMacro: React.FC = () => {
             text={`TWG Owners: ${data.ownerNames.join(', ') || 'Unassigned'}`}
             color={data.ownerNames.length > 0 ? 'greenLight' : 'redLight'}
           />
-          <Tag
-            text={`Linked SOPs: ${data.linkedPageCount}`}
-            color="blueLight"
-          />
+          <Tag text={`Linked SOPs: ${data.linkedPageCount}`} color="blueLight" />
           <Tag
             text={`Open CAPAs: ${data.openCapaCount}`}
             color={data.openCapaCount > 0 ? 'yellowLight' : 'standard'}
           />
+          {data.cascadingRiskCount > 0 ? (
+            <Tag
+              text={`Downstream Risks: ${data.cascadingRiskCount}`}
+              color="redLight"
+            />
+          ) : null}
           <Tag text="Runs on Atlassian" color="tealLight" />
         </TagGroup>
       </Stack>

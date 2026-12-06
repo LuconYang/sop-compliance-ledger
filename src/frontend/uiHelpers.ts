@@ -1,13 +1,17 @@
 import {
   ChainVerificationResult,
   ComplianceState,
+  DownstreamDependencyRisk,
+  DriftDiffReport,
   IndustryProfileId,
   LedgerEntry,
   LinkedCapaRecord,
   SodStatus,
   SopEvaluationReport,
   SpaceCompliancePolicy,
+  SuggestedReviewer,
   TwgImpactSnapshot,
+  TwgJiraItem,
 } from '../domain/types';
 
 export interface ProfileOption {
@@ -37,7 +41,11 @@ export interface PageWorkspacePayload {
   policy: SpaceCompliancePolicy | null;
   profiles: ProfileOption[];
   evaluation: SopEvaluationReport;
+  driftDiff: DriftDiffReport | null;
+  downstreamDependencyRisks: DownstreamDependencyRisk[];
   twg: TwgImpactSnapshot;
+  twgCapaItems: TwgJiraItem[];
+  otherTwgJiraCount: number;
   linkedCapas: LinkedCapaRecord[];
   ledger: LedgerEntry[];
   chainVerification: ChainVerificationResult;
@@ -52,6 +60,7 @@ export interface SpacePageRow {
   pageId: string;
   title: string;
   version: number;
+  isControlledSop: boolean;
   state: ComplianceState;
   score: number;
   criticalFailures: number;
@@ -60,6 +69,7 @@ export interface SpacePageRow {
   isOrphanSop: boolean;
   linkedPageCount: number;
   openCapaCount: number;
+  capaKeys: string[];
   ledgerCount: number;
   chainValid: boolean;
   headHash: string;
@@ -75,30 +85,15 @@ export interface SpaceDashboardPayload {
   policy: SpaceCompliancePolicy;
   activeProfile: ProfileOption;
   profiles: ProfileOption[];
-  totals: {
-    totalPages: number;
-    compliantCount: number;
-    driftCount: number;
-    actionRequiredCount: number;
-    pendingReviewCount: number;
-    totalLedgerEntries: number;
-    brokenChains: number;
-    openCapas: number;
-  };
   pages: SpacePageRow[];
   twgOverview: {
     available: boolean;
     actorTeamCount: number;
     actorTeams: Array<{ ari: string; displayName: string; description?: string }>;
     spaceTeams: Array<{ ari: string; displayName: string; description?: string }>;
-    jiraItemCount: number;
-    relatedJiraItems: Array<{
-      ari: string;
-      key: string;
-      summary: string;
-      status?: string;
-      webUrl?: string;
-    }>;
+    suggestedReviewers: SuggestedReviewer[];
+    capaJiraItems: TwgJiraItem[];
+    otherJiraCount: number;
   } | null;
   jira: {
     available: boolean;
@@ -122,6 +117,8 @@ export interface BannerSummaryPayload {
   ownerNames: string[];
   linkedPageCount: number;
   openCapaCount: number;
+  cascadingRiskCount: number;
+  driftDiffSummary: string | null;
   latestAttestation: {
     actorDisplayName: string;
     timestamp: string;

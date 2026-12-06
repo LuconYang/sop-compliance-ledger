@@ -5,6 +5,7 @@ import {
   Code,
   DynamicTable,
   Heading,
+  HorizontalBarChart,
   Inline,
   Link,
   Lozenge,
@@ -42,7 +43,7 @@ const kpiStyle = xcss({
   borderWidth: 'border.width',
   borderRadius: 'border.radius.150',
   padding: 'space.150',
-  minWidth: '160px',
+  minWidth: '140px',
 });
 
 export const SpaceDashboard: React.FC = () => {
@@ -54,6 +55,7 @@ export const SpaceDashboard: React.FC = () => {
   const [selectedProfile, setSelectedProfile] =
     useState<IndustryProfileId>('FINANCE_SOX_PCI');
   const [selectedJiraProject, setSelectedJiraProject] = useState<string>('');
+  const [controlledOnly, setControlledOnly] = useState(true);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -119,6 +121,28 @@ export const SpaceDashboard: React.FC = () => {
     );
   }
 
+  const controlledPages = data.pages.filter((p) => p.isControlledSop);
+  const visiblePages =
+    controlledOnly && controlledPages.length > 0 ? controlledPages : data.pages;
+
+  const totals = {
+    totalPages: visiblePages.length,
+    compliantCount: visiblePages.filter((r) => r.state === 'COMPLIANT').length,
+    driftCount: visiblePages.filter((r) => r.state === 'DRIFT_DETECTED').length,
+    actionRequiredCount: visiblePages.filter((r) => r.state === 'ACTION_REQUIRED').length,
+    pendingReviewCount: visiblePages.filter((r) => r.state === 'PENDING_REVIEW').length,
+    totalLedgerEntries: visiblePages.reduce((sum, r) => sum + r.ledgerCount, 0),
+    brokenChains: visiblePages.filter((r) => !r.chainValid).length,
+    openCapas: visiblePages.reduce((sum, r) => sum + r.openCapaCount, 0),
+  };
+
+  const chartData = [
+    { status: 'Compliant', count: totals.compliantCount },
+    { status: 'Pending Review', count: totals.pendingReviewCount },
+    { status: 'Drift Detected', count: totals.driftCount },
+    { status: 'Action Required', count: totals.actionRequiredCount },
+  ];
+
   const profileOptions = data.profiles.map((p) => ({
     label: p.name,
     value: p.id,
@@ -136,15 +160,15 @@ export const SpaceDashboard: React.FC = () => {
     cells: [
       { key: 'title', content: 'SOP Document' },
       { key: 'version', content: 'Ver' },
-      { key: 'state', content: 'Compliance State' },
+      { key: 'state', content: 'State' },
       { key: 'score', content: 'Score' },
-      { key: 'sod', content: 'Four-Eyes SoD' },
+      { key: 'sod', content: 'SoD' },
       { key: 'capa', content: 'CAPAs' },
       { key: 'ledger', content: 'Ledger' },
     ],
   };
 
-  const tableRows = data.pages.map((row) => {
+  const tableRows = visiblePages.map((row) => {
     const stateBadge = stateToLozenge(row.state);
     const sodBadge = sodToLozenge(row.sodStatus);
     return {
@@ -175,19 +199,23 @@ export const SpaceDashboard: React.FC = () => {
         },
         {
           key: 'capa',
-          content: <Text>{row.openCapaCount}</Text>,
+          content: (
+            <Text>
+              {row.capaKeys.length > 0 ? row.capaKeys.join(', ') : String(row.openCapaCount)}
+            </Text>
+          ),
         },
         {
           key: 'ledger',
           content:
             row.ledgerCount === 0 ? (
-              <Text>Not yet sealed</Text>
+              <Text>Unsealed</Text>
             ) : (
-              <Inline space="space.075" alignBlock="center">
+              <Inline space="space.050" alignBlock="center" shouldWrap>
                 <Lozenge appearance={row.chainValid ? 'success' : 'removed'}>
-                  {row.chainValid ? `VALID (${row.ledgerCount})` : 'BROKEN'}
+                  {row.chainValid ? `OK (${row.ledgerCount})` : 'ALERT'}
                 </Lozenge>
-                <Code>{shortHash(row.headHash, 10)}</Code>
+                <Code>{shortHash(row.headHash, 8)}</Code>
               </Inline>
             ),
         },
@@ -196,19 +224,20 @@ export const SpaceDashboard: React.FC = () => {
   });
 
   return (
-    <Box padding="space.300">
-      <Stack space="space.250">
-        {/* Title & Runs on Atlassian Badge */}
+    <Box padding="space.250">
+      <Stack space="space.200">
+        {/* Header */}
         <Inline spread="space-between" alignBlock="start" shouldWrap>
           <Stack space="space.075">
             <Heading as="h2">SOP Compliance Ledger -- {data.spaceName}</Heading>
             <Text>
-              Deterministic regulatory governance, Teamwork Graph impact tracing, and
+              Zero-egress regulatory governance, Teamwork Graph blast-radius tracing, and
               SHA-256 cryptographic audit evidence.
             </Text>
             <TagGroup>
-              <Tag text="Runs on Atlassian (Zero Egress)" color="greenLight" />
-              <Tag text="Teamwork Graph Connected" color="blueLight" />
+              <Tag text="Runs on Atlassian" color="greenLight" />
+              <Tag text="Teamwork Graph Live" color="blueLight" />
+              <Tag text={data.activeProfile.shortLabel} color="purpleLight" />
             </TagGroup>
           </Stack>
           <Button
@@ -237,46 +266,65 @@ export const SpaceDashboard: React.FC = () => {
           <Box xcss={kpiStyle}>
             <Stack space="space.050">
               <Text>Controlled SOPs</Text>
-              <Heading as="h3">{data.totals.totalPages}</Heading>
+              <Heading as="h3">{totals.totalPages}</Heading>
             </Stack>
           </Box>
           <Box xcss={kpiStyle}>
             <Stack space="space.050">
-              <Text>Compliant & Attested</Text>
-              <Heading as="h3">{data.totals.compliantCount}</Heading>
+              <Text>Compliant</Text>
+              <Heading as="h3">{totals.compliantCount}</Heading>
             </Stack>
           </Box>
           <Box xcss={kpiStyle}>
             <Stack space="space.050">
-              <Text>Drift / Action Required</Text>
+              <Text>Drift / Gaps</Text>
               <Heading as="h3">
-                {data.totals.driftCount + data.totals.actionRequiredCount}
+                {totals.driftCount + totals.actionRequiredCount}
               </Heading>
             </Stack>
           </Box>
           <Box xcss={kpiStyle}>
             <Stack space="space.050">
-              <Text>Open Jira CAPAs</Text>
-              <Heading as="h3">{data.totals.openCapas}</Heading>
+              <Text>Open CAPAs</Text>
+              <Heading as="h3">{totals.openCapas}</Heading>
             </Stack>
           </Box>
           <Box xcss={kpiStyle}>
             <Stack space="space.050">
-              <Text>Sealed Ledger Entries</Text>
+              <Text>Ledger Entries</Text>
               <Heading as="h3">
-                {data.totals.totalLedgerEntries}{' '}
-                {data.totals.brokenChains === 0 ? '(OK)' : '(ALERT)'}
+                {totals.totalLedgerEntries}{' '}
+                {totals.brokenChains === 0 ? '(OK)' : '(ALERT)'}
               </Heading>
             </Stack>
           </Box>
         </Inline>
+
+        {/* Native Compliance Health Distribution Chart */}
+        <Box xcss={panelStyle}>
+          <HorizontalBarChart
+            title="Compliance Health Distribution"
+            subtitle={`Scope: ${
+              controlledOnly && controlledPages.length > 0
+                ? `Controlled SOPs (${controlledPages.length})`
+                : `All Space Pages (${data.pages.length})`
+            } | Framework: ${data.activeProfile.shortLabel}`}
+            data={chartData}
+            xAccessor="status"
+            yAccessor="count"
+            colorAccessor="status"
+            height={210}
+            showBorder={false}
+            hideMenu={true}
+          />
+        </Box>
 
         {/* Space Policy Configuration */}
         <Box xcss={panelStyle}>
           <Stack space="space.150">
             <Heading as="h4">Space Regulation Profile & CAPA Routing</Heading>
             <Inline space="space.150" alignBlock="end" shouldWrap>
-              <Box xcss={xcss({ minWidth: '320px' })}>
+              <Box xcss={xcss({ minWidth: '280px' })}>
                 <Stack space="space.050">
                   <Text>Active Regulatory Framework</Text>
                   <Select
@@ -294,7 +342,7 @@ export const SpaceDashboard: React.FC = () => {
                   />
                 </Stack>
               </Box>
-              <Box xcss={xcss({ minWidth: '240px' })}>
+              <Box xcss={xcss({ minWidth: '220px' })}>
                 <Stack space="space.050">
                   <Text>Default Jira CAPA Project</Text>
                   <Select
@@ -332,10 +380,26 @@ export const SpaceDashboard: React.FC = () => {
           </Stack>
         </Box>
 
-        {/* SOP Compliance Matrix */}
+        {/* SOP Compliance Matrix with Scope Filter */}
         <Box xcss={panelStyle}>
           <Stack space="space.150">
-            <Heading as="h4">Space SOP Compliance Matrix</Heading>
+            <Inline spread="space-between" alignBlock="center" shouldWrap>
+              <Heading as="h4">Space SOP Compliance Matrix</Heading>
+              <Inline space="space.075">
+                <Button
+                  appearance={controlledOnly ? 'primary' : 'subtle'}
+                  onClick={() => setControlledOnly(true)}
+                >
+                  Controlled SOPs ({controlledPages.length})
+                </Button>
+                <Button
+                  appearance={!controlledOnly ? 'primary' : 'subtle'}
+                  onClick={() => setControlledOnly(false)}
+                >
+                  All Pages ({data.pages.length})
+                </Button>
+              </Inline>
+            </Inline>
             <DynamicTable
               head={tableHead}
               rows={tableRows}
@@ -362,17 +426,30 @@ export const SpaceDashboard: React.FC = () => {
                   .join(', ') || 'None'}
               </Text>
               <Text>
-                Cross-Product Jira Work Items ({data.twgOverview.jiraItemCount}):
+                TWG Tracked SOP CAPA Tickets ({data.twgOverview.capaJiraItems.length}):
               </Text>
-              <TagGroup>
-                {data.twgOverview.relatedJiraItems.map((item) => (
-                  <Tag
-                    key={item.ari}
-                    text={`${item.key} -- ${item.summary.slice(0, 36)} (${item.status ?? 'Open'})`}
-                    color="blueLight"
-                  />
-                ))}
-              </TagGroup>
+              {data.twgOverview.capaJiraItems.length > 0 ? (
+                <TagGroup>
+                  {data.twgOverview.capaJiraItems.map((item) => (
+                    <Tag
+                      key={item.ari}
+                      text={`${item.key} -- ${item.summary.slice(0, 42)} (${item.status ?? 'Open'})`}
+                      color="purpleLight"
+                    />
+                  ))}
+                </TagGroup>
+              ) : (
+                <Text>
+                  No SOP CAPA Jira tickets indexed in Teamwork Graph yet. Open a CAPA from
+                  any non-compliant SOP page to link remediation here.
+                </Text>
+              )}
+              {data.twgOverview.otherJiraCount > 0 ? (
+                <Text>
+                  Other user-graph Jira items outside SOP CAPA scope:{' '}
+                  {data.twgOverview.otherJiraCount} (filtered)
+                </Text>
+              ) : null}
             </Stack>
           </Box>
         ) : null}

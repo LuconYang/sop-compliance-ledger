@@ -60,16 +60,13 @@ export const BylineWorkbench: React.FC = () => {
   const [noticeMsg, setNoticeMsg] = useState<string>('');
   const [bridgeTwgOk, setBridgeTwgOk] = useState<boolean | null>(null);
 
-  // Sign-off state
   const [reviewNote, setReviewNote] = useState('');
   const [useBreakGlass, setUseBreakGlass] = useState(false);
   const [breakGlassReason, setBreakGlassReason] = useState('');
 
-  // CAPA state
   const [selectedProjectKey, setSelectedProjectKey] = useState<string>('');
   const [capaNotes, setCapaNotes] = useState('');
 
-  // Evidence export state
   const [evidenceExport, setEvidenceExport] = useState<{
     jsonText: string;
     markdownText: string;
@@ -231,15 +228,29 @@ export const BylineWorkbench: React.FC = () => {
     value: p.key,
   }));
 
+  const riskyDownstream = data.downstreamDependencyRisks.filter(
+    (d) =>
+      d.state === 'ACTION_REQUIRED' ||
+      d.state === 'DRIFT_DETECTED' ||
+      d.openCapaCount > 0
+  );
+
+  const diffPreviewLines = data.driftDiff
+    ? [
+        ...data.driftDiff.removedLines.map((l) => `- ${l}`),
+        ...data.driftDiff.addedLines.map((l) => `+ ${l}`),
+      ].join('\n')
+    : '';
+
   return (
     <Box padding="space.150">
       <Stack space="space.150">
         {/* Header Summary Card */}
         <Box xcss={cardStyle}>
           <Stack space="space.100">
-            <Inline spread="space-between" alignBlock="center">
+            <Inline spread="space-between" alignBlock="center" shouldWrap>
               <Heading as="h4">SOP Compliance Ledger</Heading>
-              <Inline space="space.075">
+              <Inline space="space.075" shouldWrap>
                 <Lozenge appearance={stateBadge.appearance}>{stateBadge.label}</Lozenge>
                 <Lozenge appearance={sodBadge.appearance}>{sodBadge.label}</Lozenge>
               </Inline>
@@ -253,17 +264,11 @@ export const BylineWorkbench: React.FC = () => {
             <ProgressBar
               ariaLabel="Compliance score"
               value={data.evaluation.score / 100}
-              appearance={
-                data.evaluation.score >= 100
-                  ? 'success'
-                  : data.evaluation.criticalFailures > 0
-                    ? 'default'
-                    : 'default'
-              }
+              appearance={data.evaluation.score >= 100 ? 'success' : 'default'}
             />
 
-            <Inline spread="space-between" alignBlock="center">
-              <Inline space="space.100" alignBlock="center">
+            <Inline spread="space-between" alignBlock="center" shouldWrap>
+              <Inline space="space.100" alignBlock="center" shouldWrap>
                 <Text>
                   SHA-256: <Code>{shortHash(data.evaluation.contentSha256, 14)}</Code>
                 </Text>
@@ -275,6 +280,12 @@ export const BylineWorkbench: React.FC = () => {
                   }
                   color={data.twg.available ? 'greenLight' : 'yellowLight'}
                 />
+                {riskyDownstream.length > 0 ? (
+                  <Tag
+                    text={`Cascading Risk: ${riskyDownstream.length}`}
+                    color="redLight"
+                  />
+                ) : null}
               </Inline>
               <Button
                 appearance="subtle"
@@ -299,28 +310,55 @@ export const BylineWorkbench: React.FC = () => {
           </SectionMessage>
         ) : null}
 
-        {/* Main Navigation Tabs */}
         <Tabs id="sop-byline-tabs">
           <TabList>
             <Tab>Controls ({data.evaluation.checks.length})</Tab>
-            <Tab>TWG Impact ({data.twg.linkedPages.length + data.linkedCapas.length})</Tab>
+            <Tab>
+              TWG Impact ({data.twg.linkedPages.length + data.linkedCapas.length})
+            </Tab>
             <Tab>Sign-Off</Tab>
             <Tab>Ledger ({data.ledger.length})</Tab>
           </TabList>
 
-          {/* Tab 1: Deterministic Compliance Controls */}
+          {/* Tab 1: Controls + Clause-Level Drift Diff + Cascading Risk */}
           <TabPanel>
             <Box paddingBlockStart="space.100">
               <Stack space="space.100">
                 {data.evaluation.state === 'DRIFT_DETECTED' ? (
                   <SectionMessage
                     appearance="warning"
-                    title={`Version drift detected (last attested: v${data.evaluation.lastAttestedVersion ?? '?'})`}
+                    title={`Compliance drift since attested v${data.evaluation.lastAttestedVersion ?? '?'}`}
                   >
-                    <Text>
-                      Content changed after prior attestation. Re-verify failed controls and
-                      complete four-eyes sign-off for v{data.doc.version}.
-                    </Text>
+                    <Stack space="space.075">
+                      <Text>
+                        {data.driftDiff
+                          ? data.driftDiff.summary
+                          : `Content changed after prior attestation. Re-verify controls and complete four-eyes sign-off for v${data.doc.version}.`}
+                      </Text>
+                      {diffPreviewLines ? (
+                        <CodeBlock language="diff" text={diffPreviewLines} />
+                      ) : null}
+                    </Stack>
+                  </SectionMessage>
+                ) : null}
+
+                {riskyDownstream.length > 0 ? (
+                  <SectionMessage
+                    appearance="warning"
+                    title={`Cascading Dependency Risk (${riskyDownstream.length} linked SOP)`}
+                  >
+                    <Stack space="space.050">
+                      {riskyDownstream.map((dep) => (
+                        <Text key={dep.pageId}>
+                          {dep.title}: {dep.state} ({dep.score}/100, {dep.criticalFailures}{' '}
+                          CRITICAL
+                          {dep.openCapaKeys.length > 0
+                            ? `, Open CAPA: ${dep.openCapaKeys.join(', ')}`
+                            : ''}
+                          )
+                        </Text>
+                      ))}
+                    </Stack>
                   </SectionMessage>
                 ) : null}
 
@@ -336,7 +374,11 @@ export const BylineWorkbench: React.FC = () => {
                             {check.ruleId} -- {check.title}
                           </Text>
                         </Inline>
-                        <Badge appearance={check.severity === 'CRITICAL' ? 'important' : 'default'}>
+                        <Badge
+                          appearance={
+                            check.severity === 'CRITICAL' ? 'important' : 'default'
+                          }
+                        >
                           {check.severity}
                         </Badge>
                       </Inline>
@@ -353,7 +395,7 @@ export const BylineWorkbench: React.FC = () => {
             </Box>
           </TabPanel>
 
-          {/* Tab 2: Teamwork Graph Cross-Product Impact & Jira CAPA */}
+          {/* Tab 2: Teamwork Graph Cross-Product Impact & Cascading Dependencies */}
           <TabPanel>
             <Box paddingBlockStart="space.100">
               <Stack space="space.150">
@@ -372,12 +414,13 @@ export const BylineWorkbench: React.FC = () => {
                     <Text>
                       Governance Teams ({data.twg.actorTeams.length}):{' '}
                       {data.twg.actorTeams
-                        .slice(0, 4)
+                        .slice(0, 5)
                         .map((t) => t.displayName)
                         .join(', ') || 'None linked'}
                     </Text>
                     <Text>
-                      TWG Snapshot Hash: <Code>{shortHash(data.twg.snapshotHash, 16)}</Code>
+                      TWG Snapshot Hash:{' '}
+                      <Code>{shortHash(data.twg.snapshotHash, 16)}</Code>
                     </Text>
                   </Stack>
                 </Box>
@@ -385,14 +428,38 @@ export const BylineWorkbench: React.FC = () => {
                 <Box xcss={itemCardStyle}>
                   <Stack space="space.075">
                     <Heading as="h5">
-                      Linked Confluence SOPs ({data.twg.linkedPages.length})
+                      Downstream SOP Blast Radius ({data.twg.linkedPages.length})
                     </Heading>
-                    {data.twg.linkedPages.length === 0 ? (
-                      <Text>
-                        No downstream Confluence page links recorded in Teamwork Graph for this
-                        SOP yet.
-                      </Text>
-                    ) : (
+                    {data.downstreamDependencyRisks.length > 0 ? (
+                      data.downstreamDependencyRisks.map((dep) => {
+                        const depBadge = stateToLozenge(dep.state);
+                        return (
+                          <Box key={dep.pageId} xcss={cardStyle}>
+                            <Stack space="space.050">
+                              <Inline spread="space-between" alignBlock="center" shouldWrap>
+                                {dep.webUrl ? (
+                                  <Link href={dep.webUrl} openNewTab>
+                                    {dep.title}
+                                  </Link>
+                                ) : (
+                                  <Text>{dep.title}</Text>
+                                )}
+                                <Lozenge appearance={depBadge.appearance}>
+                                  {depBadge.label}
+                                </Lozenge>
+                              </Inline>
+                              <Text>
+                                v{dep.version} | Score: {dep.score}/100 | Critical Gaps:{' '}
+                                {dep.criticalFailures}
+                                {dep.openCapaKeys.length > 0
+                                  ? ` | Open CAPA: ${dep.openCapaKeys.join(', ')}`
+                                  : ''}
+                              </Text>
+                            </Stack>
+                          </Box>
+                        );
+                      })
+                    ) : data.twg.linkedPages.length > 0 ? (
                       data.twg.linkedPages.map((p) => (
                         <Inline key={p.ari} spread="space-between" alignBlock="center">
                           {p.webUrl ? (
@@ -405,6 +472,11 @@ export const BylineWorkbench: React.FC = () => {
                           <Text>{shortIso(p.lastUpdatedAt)}</Text>
                         </Inline>
                       ))
+                    ) : (
+                      <Text>
+                        No downstream Confluence page links recorded in Teamwork Graph for
+                        this SOP yet.
+                      </Text>
                     )}
                   </Stack>
                 </Box>
@@ -419,7 +491,12 @@ export const BylineWorkbench: React.FC = () => {
                     {data.linkedCapas.length > 0 ? (
                       <Stack space="space.050">
                         {data.linkedCapas.map((capa) => (
-                          <Inline key={capa.issueKey} spread="space-between" alignBlock="center">
+                          <Inline
+                            key={capa.issueKey}
+                            spread="space-between"
+                            alignBlock="center"
+                            shouldWrap
+                          >
                             {capa.webUrl ? (
                               <Link href={capa.webUrl} openNewTab>
                                 {capa.issueKey} -- {capa.summary}
@@ -438,6 +515,30 @@ export const BylineWorkbench: React.FC = () => {
                     ) : (
                       <Text>No Jira CAPA tickets opened for this SOP yet.</Text>
                     )}
+
+                    {data.twgCapaItems.length > 0 ? (
+                      <Stack space="space.050">
+                        <Text>
+                          Teamwork Graph Verified SOP CAPAs ({data.twgCapaItems.length}):
+                        </Text>
+                        <TagGroup>
+                          {data.twgCapaItems.slice(0, 6).map((item) => (
+                            <Tag
+                              key={item.ari}
+                              text={`${item.key}: ${item.status ?? 'Open'}`}
+                              color="purpleLight"
+                            />
+                          ))}
+                        </TagGroup>
+                      </Stack>
+                    ) : null}
+
+                    {data.otherTwgJiraCount > 0 ? (
+                      <Text>
+                        Non-compliance Jira items in user graph: {data.otherTwgJiraCount}{' '}
+                        (filtered out of SOP CAPA scope)
+                      </Text>
+                    ) : null}
 
                     {data.jira.available && projectOptions.length > 0 ? (
                       <Stack space="space.075">
@@ -478,31 +579,13 @@ export const BylineWorkbench: React.FC = () => {
                         </Text>
                       </SectionMessage>
                     )}
-
-                    {data.twg.relatedJiraItems.length > 0 ? (
-                      <Stack space="space.050">
-                        <Text>
-                          TWG Cross-Product Jira Context ({data.twg.relatedJiraItems.length}{' '}
-                          work items):
-                        </Text>
-                        <TagGroup>
-                          {data.twg.relatedJiraItems.slice(0, 6).map((item) => (
-                            <Tag
-                              key={item.ari}
-                              text={`${item.key}: ${item.status ?? 'Open'}`}
-                              color="blueLight"
-                            />
-                          ))}
-                        </TagGroup>
-                      </Stack>
-                    ) : null}
                   </Stack>
                 </Box>
               </Stack>
             </Box>
           </TabPanel>
 
-          {/* Tab 3: Four-Eyes Sign-Off Gate */}
+          {/* Tab 3: Four-Eyes Sign-Off Gate + TWG Reviewer Discovery */}
           <TabPanel>
             <Box paddingBlockStart="space.100">
               <Stack space="space.150">
@@ -518,6 +601,37 @@ export const BylineWorkbench: React.FC = () => {
                 >
                   <Text>{data.evaluation.sodMessage}</Text>
                 </SectionMessage>
+
+                {isSelfBlocked ? (
+                  <Box xcss={itemCardStyle}>
+                    <Stack space="space.050">
+                      <Heading as="h5">
+                        Teamwork Graph Independent Reviewer Discovery
+                      </Heading>
+                      {data.twg.suggestedReviewers.length > 0 ? (
+                        <TagGroup>
+                          {data.twg.suggestedReviewers.map((rev) => (
+                            <Tag
+                              key={rev.ari}
+                              text={`${rev.name} (${rev.teamName})`}
+                              color="tealLight"
+                            />
+                          ))}
+                        </TagGroup>
+                      ) : (
+                        <Text>
+                          Scanned governance teams ({data.twg.actorTeams
+                            .slice(0, 3)
+                            .map((t) => t.displayName)
+                            .join(', ') || 'none'}
+                          ) via atlassianTeamMembers; no second independent user found on
+                          this single-admin demo site. Add a QA/Risk teammate or use the
+                          audited Break-Glass exception below.
+                        </Text>
+                      )}
+                    </Stack>
+                  </Box>
+                ) : null}
 
                 {hasBlockingGaps ? (
                   <SectionMessage appearance="error" title="Attestation gate locked">
@@ -569,7 +683,8 @@ export const BylineWorkbench: React.FC = () => {
                     isDisabled={
                       Boolean(busyAction) ||
                       hasBlockingGaps ||
-                      (isSelfBlocked && (!useBreakGlass || breakGlassReason.trim().length < 20))
+                      (isSelfBlocked &&
+                        (!useBreakGlass || breakGlassReason.trim().length < 20))
                     }
                     onClick={() => void handleAttest()}
                   >
@@ -584,7 +699,7 @@ export const BylineWorkbench: React.FC = () => {
             </Box>
           </TabPanel>
 
-          {/* Tab 4: SHA-256 Hash-Chain Ledger & Evidence Pack */}
+          {/* Tab 4: SHA-256 Hash-Chain Ledger & Verifiable Evidence Pack */}
           <TabPanel>
             <Box paddingBlockStart="space.100">
               <Stack space="space.150">
@@ -597,7 +712,8 @@ export const BylineWorkbench: React.FC = () => {
                   }
                 >
                   <Text>
-                    Head Hash: <Code>{shortHash(data.chainVerification.headHash, 24)}</Code>
+                    Head Hash:{' '}
+                    <Code>{shortHash(data.chainVerification.headHash, 24)}</Code>
                     {data.evaluation.nextReviewDueAt
                       ? ` | Next Review Due: ${shortIso(data.evaluation.nextReviewDueAt)}`
                       : ''}
@@ -646,8 +762,8 @@ export const BylineWorkbench: React.FC = () => {
 
                 {data.ledger.length === 0 ? (
                   <Text>
-                    No ledger entries yet. Click &quot;Record Scan&quot; or submit for review to
-                    initialize the cryptographic chain.
+                    No ledger entries yet. Click &quot;Record Scan&quot; or submit for review
+                    to initialize the cryptographic chain.
                   </Text>
                 ) : (
                   [...data.ledger].reverse().map((entry) => (
@@ -673,8 +789,8 @@ export const BylineWorkbench: React.FC = () => {
                           <Text>{shortIso(entry.timestamp)}</Text>
                         </Inline>
                         <Text>
-                          Actor: {entry.actorDisplayName} | Score: {entry.complianceScore}/100 |
-                          Hash: <Code>{shortHash(entry.entryHash, 14)}</Code>
+                          Actor: {entry.actorDisplayName} | Score: {entry.complianceScore}
+                          /100 | Hash: <Code>{shortHash(entry.entryHash, 14)}</Code>
                         </Text>
                         <Text>{entry.note}</Text>
                       </Stack>
