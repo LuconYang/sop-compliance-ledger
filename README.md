@@ -39,9 +39,9 @@ scripts/verify-evidence.mjs         --> Zero-dependency Node.js CLI to verify pa
 `SOP Compliance Ledger` consumes Atlassian's Teamwork Graph API directly via both `@forge/api` (`api.asUser().requestTeamworkGraph()`) and `@forge/bridge` (`requestTeamworkGraph()`), adhering to the required `[company]_[operation]` GraphQL operation naming convention and granular read-only object scopes (`read:graph:user:atlassian`, `read:graph:team:atlassian`, `read:graph:page:confluence`, `read:graph:space:confluence`, `read:graph:issue:jira`):
 
 - **Ownership & Orphan Detection**: `confluencePageOwners` and `confluencePageCreator` detect unowned SOPs (`TWG-OWN-01`).
-- **Four-Eyes Segregation of Duties**: `confluencePageContributors`, `atlassianUserInTeams`, and `atlassianTeamsBySpace` verify whether the attesting reviewer is distinct from the SOP editor and inspect governance team membership.
-- **Downstream Blast Radius**: `confluencePageLinkedConfluencePages` and `atlassianUserContent` map affected procedures across Confluence.
-- **Cross-Product Remediation Tracking**: `atlassianUserAssignedJiraWorkItems` hydrates related Jira CAPA ticket status alongside Confluence SOP controls.
+- **Four-Eyes Segregation of Duties & Independent Reviewer Discovery**: `confluencePageContributors`, `atlassianUserInTeams`, `atlassianTeamsBySpace`, and `atlassianTeamMembers` block author self-approval and surface real independent reviewer candidates from governance teams.
+- **Downstream Blast Radius & Cascading Risk Propagation**: `confluencePageLinkedConfluencePages` and `atlassianUserContent` map downstream SOPs and live-evaluate their compliance and open CAPAs, surfacing cascading dependency risk alerts on upstream SOPs and inline banners.
+- **Cross-Product Remediation Tracking**: `atlassianUserReportedJiraWorkItems` and `atlassianUserAssignedJiraWorkItems` correlate Jira CAPA tickets (`[SOP CAPA]`) with live workflow status while filtering non-compliance engineering noise out of regulated views.
 
 > Compliance note: Per Atlassian's Teamwork Graph Connector terms prohibiting ingestion of regulated financial or health data through `graph:connector`, this app intentionally avoids external connector ingestion and operates strictly as a zero-egress `Runs on Atlassian` consumer of native Atlassian graph context.
 
@@ -54,7 +54,7 @@ Switchable per Confluence space via the Space Compliance Ledger dashboard:
 | `FINANCE_SOX_PCI` | SOX 404, PCI-DSS v4.0, Basel | 90 days | Controlled SOP ID & effective date, Risk/Control boundary assessment, Segregation of Duties approval matrix, Rollback & escalation procedure, Revision history, TWG Owner accountability |
 | `HEALTHCARE_GXP_21CFR11` | FDA 21 CFR Part 11, EU GMP Annex 11, HIPAA | 180 days | Controlled GxP ID & effective date, Patient safety / ALCOA+ data integrity & PHI safeguards, QA electronic signature manifestation, Deviation/CAPA & retraining triggers, Revision history, TWG Owner accountability |
 
-## Cryptographic Ledger & Offline Verification
+## Cryptographic Ledger, Clause-Level Drift Diff & Offline Verification
 
 Every compliance scan, drift event, review submission, CAPA ticket creation, and attestation appends an entry to the page's Forge KVS hash chain:
 
@@ -64,31 +64,33 @@ entryHash = SHA-256(canonical({ sequence, eventType, timestamp, pageId, pageVers
                                 twgSnapshotHash, complianceScore, failedRuleIds, note, prevHash }))
 ```
 
+When an SOP is attested, its normalized text baseline is stored inside Atlassian-hosted Forge KVS. Subsequent edits trigger `avi:confluence:updated:page`, append a `DRIFT_DETECTED` ledger entry, and compute a deterministic LCS clause-level diff (`src/domain/diff.ts`) pinpointing exact added and removed clauses (for example, threshold changes from `$250,000` to `$500,000`) directly in the workbench, banner macro, and exported Evidence Pack.
+
 When an auditor exports a JSON Evidence Pack from the Confluence byline workbench, integrity can be verified offline without Confluence access using the included zero-dependency script:
 
 ```bash
 node scripts/verify-evidence.mjs path/to/evidence-pack.json
 ```
 
-Exit code `0` confirms both the top-level `packDigestSha256` and every `prevHash -> entryHash` link from genesis to head; exit code `1` reports the exact sequence number where tampering occurred.
+Exit code `0` confirms both the top-level `packDigestSha256` (covering the `driftDiff`, downstream risk signals, and metadata) and every `prevHash -> entryHash` link from genesis to head; exit code `1` reports the exact sequence number where tampering occurred.
 
-Example verified output from a live production Confluence SOP export (`SOP-FIN-042` v2):
+Example verified output from a live `production v2.1.0` Confluence SOP export (`SOP-FIN-042` v5, 7 chained entries + clause-level drift diff):
 
 ```json
 {
   "valid": true,
-  "entryCount": 3,
-  "headHash": "fb03fe8302b4a1237bdba3eaee9bc6bba37a553655d43493325622de7e16d49b",
-  "packDigestSha256": "fde006a0e6e0f5317e0100e1a0d41af851176b8f265cdabc79bd5afa70c4e67a",
+  "entryCount": 7,
+  "headHash": "02e899d1d76765648c3df19619e4cf9b2cc9efff3a8830db0a3554152c3d9ac6",
+  "packDigestSha256": "f47fd897c684646fb4caa0e0c7819ab3ba90568c235d7a84ff70f164d718fa8e",
   "documentTitle": "SOP-FIN-042 High-Value Wire Settlement & SOX 404 Control Procedure",
-  "documentVersion": 2,
-  "complianceState": "COMPLIANT",
-  "sodStatus": "SELF_APPROVAL_EXCEPTION",
+  "documentVersion": 5,
+  "complianceState": "DRIFT_DETECTED",
+  "sodStatus": "SELF_APPROVAL_BLOCKED",
   "errors": []
 }
 ```
 
-## Public Installation (Production `v2.0.0`)
+## Public Installation (Production `v2.1.0`)
 
 Install `SOP Compliance Ledger` directly onto any Atlassian Cloud site (Confluence required; Jira optional for one-click CAPA creation) using the Forge Sharing link:
 
