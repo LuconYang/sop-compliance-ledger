@@ -72,6 +72,28 @@ node scripts/verify-evidence.mjs path/to/evidence-pack.json
 
 Exit code `0` confirms both the top-level `packDigestSha256` and every `prevHash -> entryHash` link from genesis to head; exit code `1` reports the exact sequence number where tampering occurred.
 
+Example verified output from a live production Confluence SOP export (`SOP-FIN-042` v2):
+
+```json
+{
+  "valid": true,
+  "entryCount": 3,
+  "headHash": "fb03fe8302b4a1237bdba3eaee9bc6bba37a553655d43493325622de7e16d49b",
+  "packDigestSha256": "fde006a0e6e0f5317e0100e1a0d41af851176b8f265cdabc79bd5afa70c4e67a",
+  "documentTitle": "SOP-FIN-042 High-Value Wire Settlement & SOX 404 Control Procedure",
+  "documentVersion": 2,
+  "complianceState": "COMPLIANT",
+  "sodStatus": "SELF_APPROVAL_EXCEPTION",
+  "errors": []
+}
+```
+
+## Public Installation (Production `v2.0.0`)
+
+Install `SOP Compliance Ledger` directly onto any Atlassian Cloud site (Confluence required; Jira optional for one-click CAPA creation) using the Forge Sharing link:
+
+https://developer.atlassian.com/console/install/dc5af9b5-1ef8-4095-9d24-a61fc0920937?signature=AYABeEgpglY6DW2R%2B%2Ba%2FDWw4MDQAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBEEqIMocOA7Q%2FxPhLbdeHAwAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDO5SaQeb%2FosIMWYpKgIBEIA7JzclQTiBx7DE8aGZKNkl16uO88BDQKW0wY0CjRDAXOJucIyz1FowANmdRgH%2F5%2BzMv3WOSRB1nsUoCsUAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgEiqnEWiHjhGEFDf539bH7EAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMeZ9yY6Zv6CNoyFyuAgEQgDtTTyhNk793aPBQpBEU0DQxpr30WV2WDRvyiJ%2FxDZhmGaP%2FaGhO1t5fXQk4TeoLgMSARnYY702jlYGQOwAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAdzoIN%2Bm4DDvurUjiEES0c0AAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzo8hGozlEGGAnxi3UCARCAO07HV5AVOAe%2BMrUKDMwXoUAYzJRuFXNVnuRqBcN0JH2JN6W9RrdFuTWqHsP9c7vYl3kWx1sL%2B16r%2FHmmAgAAAAAMAAAQAAAAAAAAAAAAAAAAANdiiSkni%2FzkzW8o4IdhIbX%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADLVGDiwdl8sjG4ArhJy3twNe48ahtwEUPSR%2F%2B4CH8M2wcdQaTnwca8giMjTwS79gbSaT3BcNHUIfhJtKT64PpusJ0A%3D&product=confluence&product=jira
+
 ## Development & Verification
 
 Prerequisites: Node.js 22+ (tested on Node `v24.23.0`) and Atlassian Forge CLI (`16.0.0+`).
