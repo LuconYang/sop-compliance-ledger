@@ -1,0 +1,64 @@
+app:
+  runtime:
+    name: nodejs24.x
+  id: ari:cloud:ecosystem::app/dc5af9b5-1ef8-4095-9d24-a61fc0920937
+  compatibility:
+    confluence:
+      required: true
+    jira:
+      required: false
+modules:
+  confluence:contentBylineItem:
+    - key: sop-compliance-byline
+      title: SOP Compliance
+      icon: resource:icons;shield.svg
+      resource: main
+      render: native
+      resolver:
+        function: ledger-resolver
+  confluence:spacePage:
+    - key: sop-compliance-space
+      title: SOP Compliance Ledger
+      route: sop-compliance-ledger
+      resource: main
+      render: native
+      resolver:
+        function: ledger-resolver
+  macro:
+    - key: sop-compliance-banner
+      title: SOP Compliance Attestation Banner
+      description: Displays live SOP compliance status, SHA-256 content fingerprint, four-eyes attestation, and review schedule.
+      icon: resource:icons;shield.svg
+      resource: main
+      render: native
+      resolver:
+        function: ledger-resolver
+  trigger:
+    - key: sop-page-updated-trigger
+      function: page-updated-fn
+      events:
+        - avi:confluence:updated:page
+  function:
+    - key: ledger-resolver
+      handler: index.handler
+    - key: page-updated-fn
+      handler: index.onPageUpdated
+resources:
+  - key: main
+    path: src/frontend/index.tsx
+  - key: icons
+    path: assets
+permissions:
+  scopes:
+    - storage:app
+    - read:page:confluence
+    - read:space:confluence
+    - read:confluence-content.summary
+    - read:confluence-user
+    - read:jira-work
+    - write:jira-work
+    - read:graph:user:atlassian
+    - read:graph:team:atlassian
+    - read:graph:page:confluence
+    - read:graph:space:confluence
+    - read:graph:issue:jira
