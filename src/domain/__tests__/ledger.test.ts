@@ -25,6 +25,7 @@ const SAMPLE_TWG: TwgImpactSnapshot = {
   linkedPages: [],
   actorTeams: [],
   spaceTeams: [],
+  suggestedReviewers: [],
   relatedJiraItems: [],
   relatedPagesByContributors: [],
   snapshotHash: 'b'.repeat(64),

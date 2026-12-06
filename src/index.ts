@@ -1,7 +1,9 @@
 import Resolver from '@forge/resolver';
+import { computeClauseDriftDiff, isControlledSopTitle } from './domain/diff';
 import {
   computeContentSha256,
   evaluateSopCompliance,
+  stripHtmlToText,
 } from './domain/evaluator';
 import {
   appendLedgerEntry,
@@ -10,7 +12,13 @@ import {
   verifyLedgerChain,
 } from './domain/ledger';
 import { getIndustryProfile, listIndustryProfiles } from './domain/profiles';
-import { IndustryProfileId, LedgerEntry } from './domain/types';
+import {
+  DownstreamDependencyRisk,
+  DriftDiffReport,
+  IndustryProfileId,
+  LedgerEntry,
+  TwgImpactSnapshot,
+} from './domain/types';
 import {
   fetchSopDocument,
   fetchUserDisplayName,
@@ -23,11 +31,13 @@ import {
 } from './services/jiraCapa';
 import {
   addPageCapa,
+  getAttestedTextSnapshot,
   getEffectiveProfileId,
   getPageCapas,
   getPageLedger,
   getSpacePolicy,
   getSpaceTrackedSops,
+  saveAttestedTextSnapshot,
   savePageLedger,
   saveSpacePolicy,
   upsertSpaceTrackedSop,
@@ -58,7 +68,7 @@ function getContextIds(ctx: ForgeExtensionContext) {
 
 function resolveActorNameFromTwg(
   accountId: string,
-  twg: Awaited<ReturnType<typeof fetchTwgImpactSnapshot>>
+  twg: TwgImpactSnapshot
 ): string | undefined {
   const candidates = [...twg.owners, ...twg.contributors, ...twg.creator];
   const hit = candidates.find(
@@ -69,9 +79,104 @@ function resolveActorNameFromTwg(
 
 async function resolveActorDisplayName(
   accountId: string,
-  twg: Awaited<ReturnType<typeof fetchTwgImpactSnapshot>>
+  twg: TwgImpactSnapshot
 ): Promise<string> {
   return resolveActorNameFromTwg(accountId, twg) ?? fetchUserDisplayName(accountId);
+}
+
+const EMPTY_TWG_FALLBACK: Omit<TwgImpactSnapshot, 'queriedAt'> = {
+  available: false,
+  source: 'partial-fallback',
+  warnings: [],
+  creator: [],
+  owners: [],
+  contributors: [],
+  linkedPages: [],
+  actorTeams: [],
+  spaceTeams: [],
+  suggestedReviewers: [],
+  relatedJiraItems: [],
+  relatedPagesByContributors: [],
+  snapshotHash: '0'.repeat(64),
+};
+
+async function evaluateDownstreamDependencies(params: {
+  twg: TwgImpactSnapshot;
+  profileId: IndustryProfileId;
+  actorAccountId: string;
+}): Promise<DownstreamDependencyRisk[]> {
+  const targets = params.twg.linkedPages
+    .filter((p) => Boolean(p.pageId))
+    .slice(0, 5);
+  if (targets.length === 0) return [];
+
+  const results = await Promise.all(
+    targets.map(async (linked): Promise<DownstreamDependencyRisk | null> => {
+      const targetId = linked.pageId!;
+      try {
+        const [childDoc, childLedger, childCapas] = await Promise.all([
+          fetchSopDocument(targetId, 'user'),
+          getPageLedger(targetId),
+          getPageCapas(targetId),
+        ]);
+        const hydratedCapas = hydrateCapasWithTwgStatus(
+          childCapas,
+          params.twg.relatedJiraItems
+        );
+        const childEval = evaluateSopCompliance({
+          doc: childDoc,
+          profileId: params.profileId,
+          twg: { ...EMPTY_TWG_FALLBACK, queriedAt: new Date().toISOString() },
+          ledgerEntries: childLedger,
+          linkedCapas: hydratedCapas,
+          currentActorAccountId: params.actorAccountId,
+        });
+        const openCapas = hydratedCapas.filter(
+          (c) =>
+            !c.latestTwgStatus ||
+            !['done', 'closed', 'resolved'].includes(c.latestTwgStatus.toLowerCase())
+        );
+        return {
+          pageId: childDoc.pageId,
+          title: childDoc.title,
+          version: childDoc.version,
+          state: childEval.state,
+          score: childEval.score,
+          criticalFailures: childEval.criticalFailures,
+          highFailures: childEval.highFailures,
+          openCapaCount: openCapas.length,
+          openCapaKeys: openCapas.map((c) => c.issueKey),
+          webUrl: linked.webUrl ?? childDoc.webUrl,
+        };
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  return results.filter((r): r is DownstreamDependencyRisk => r !== null);
+}
+
+async function computeDriftDiffForPage(params: {
+  pageId: string;
+  currentVersion: number;
+  currentContentSha256: string;
+  currentBodyHtml: string;
+}): Promise<DriftDiffReport | undefined> {
+  const baseline = await getAttestedTextSnapshot(params.pageId);
+  if (!baseline) return undefined;
+  if (
+    baseline.version === params.currentVersion &&
+    baseline.contentSha256 === params.currentContentSha256
+  ) {
+    return undefined;
+  }
+  return computeClauseDriftDiff({
+    baselineVersion: baseline.version,
+    currentVersion: params.currentVersion,
+    baselineText: baseline.normalizedText,
+    currentText: stripHtmlToText(params.currentBodyHtml),
+  });
 }
 
 async function computePageWorkspace(params: {
@@ -93,6 +198,7 @@ async function computePageWorkspace(params: {
       pageId: doc.pageId,
       spaceId,
       actorAccountId: params.accountId,
+      excludeEditorAccountId: doc.lastAuthorAccountId,
     }),
     getPageLedger(doc.pageId),
     getPageCapas(doc.pageId),
@@ -146,6 +252,20 @@ async function computePageWorkspace(params: {
     });
   }
 
+  const [driftDiff, downstreamDependencyRisks] = await Promise.all([
+    computeDriftDiffForPage({
+      pageId: doc.pageId,
+      currentVersion: doc.version,
+      currentContentSha256: evaluation.contentSha256,
+      currentBodyHtml: doc.bodyStorageHtml,
+    }),
+    evaluateDownstreamDependencies({
+      twg,
+      profileId,
+      actorAccountId: params.accountId,
+    }),
+  ]);
+
   const chainVerification = verifyLedgerChain(ledger);
 
   await upsertSpaceTrackedSop(spaceId, {
@@ -166,6 +286,16 @@ async function computePageWorkspace(params: {
     webUrl: doc.webUrl,
   });
 
+  // Partition TWG Jira items cleanly into SOP CAPA items vs other background work
+  const capaKeySet = new Set(linkedCapas.map((c) => c.issueKey));
+  const twgCapaItems = twg.relatedJiraItems.filter(
+    (item) => capaKeySet.has(item.key) || /\[sop capa\]/i.test(item.summary)
+  );
+  const otherTwgJiraCount = Math.max(
+    0,
+    twg.relatedJiraItems.length - twgCapaItems.length
+  );
+
   return {
     doc: {
       pageId: doc.pageId,
@@ -185,7 +315,11 @@ async function computePageWorkspace(params: {
       reviewCycleDays: p.reviewCycleDays,
     })),
     evaluation,
+    driftDiff: driftDiff ?? null,
+    downstreamDependencyRisks,
     twg,
+    twgCapaItems,
+    otherTwgJiraCount,
     linkedCapas,
     ledger,
     chainVerification,
@@ -228,6 +362,7 @@ resolver.define('submitSopForReview', async (req) => {
       pageId: doc.pageId,
       spaceId: doc.spaceId,
       actorAccountId: accountId,
+      excludeEditorAccountId: doc.lastAuthorAccountId,
     }),
     getPageLedger(doc.pageId),
     getPageCapas(doc.pageId),
@@ -294,6 +429,7 @@ resolver.define('attestSopVersion', async (req) => {
       pageId: doc.pageId,
       spaceId: doc.spaceId,
       actorAccountId: accountId,
+      excludeEditorAccountId: doc.lastAuthorAccountId,
     }),
     getPageLedger(doc.pageId),
     getPageCapas(doc.pageId),
@@ -350,7 +486,15 @@ resolver.define('attestSopVersion', async (req) => {
         `Independent four-eyes attestation completed for SOP v${doc.version}.`,
   });
 
-  await savePageLedger(doc.pageId, [...ledger, entry]);
+  await Promise.all([
+    savePageLedger(doc.pageId, [...ledger, entry]),
+    saveAttestedTextSnapshot(doc.pageId, {
+      version: doc.version,
+      contentSha256: evaluation.contentSha256,
+      normalizedText: stripHtmlToText(doc.bodyStorageHtml),
+      attestedAt: entry.timestamp,
+    }),
+  ]);
 
   return computePageWorkspace({
     cloudId,
@@ -380,6 +524,7 @@ resolver.define('createCapaForPage', async (req) => {
       pageId: doc.pageId,
       spaceId: doc.spaceId,
       actorAccountId: accountId,
+      excludeEditorAccountId: doc.lastAuthorAccountId,
     }),
     getPageLedger(doc.pageId),
     getPageCapas(doc.pageId),
@@ -452,6 +597,7 @@ resolver.define('exportEvidencePack', async (req) => {
       pageId: doc.pageId,
       spaceId: doc.spaceId,
       actorAccountId: accountId,
+      excludeEditorAccountId: doc.lastAuthorAccountId,
     }),
     getPageLedger(doc.pageId),
     getPageCapas(doc.pageId),
@@ -467,6 +613,20 @@ resolver.define('exportEvidencePack', async (req) => {
     currentActorAccountId: accountId,
   });
 
+  const [driftDiff, downstreamDependencyRisks] = await Promise.all([
+    computeDriftDiffForPage({
+      pageId: doc.pageId,
+      currentVersion: doc.version,
+      currentContentSha256: evaluation.contentSha256,
+      currentBodyHtml: doc.bodyStorageHtml,
+    }),
+    evaluateDownstreamDependencies({
+      twg,
+      profileId,
+      actorAccountId: accountId,
+    }),
+  ]);
+
   const pack = buildEvidencePack({
     siteCloudId: cloudId,
     doc,
@@ -474,6 +634,8 @@ resolver.define('exportEvidencePack', async (req) => {
     twg,
     linkedCapas,
     entries: ledger,
+    driftDiff,
+    downstreamDependencyRisks,
   });
 
   return {
@@ -491,7 +653,7 @@ resolver.define('getSpaceDashboard', async (req) => {
 
   const [policy, spaceListing, trackedMap, jiraProjects] = await Promise.all([
     getSpacePolicy(spaceId),
-    listSpaceSopDocuments(spaceId, 20),
+    listSpaceSopDocuments(spaceId, 25),
     getSpaceTrackedSops(spaceId),
     listAvailableJiraProjects(),
   ]);
@@ -499,7 +661,6 @@ resolver.define('getSpaceDashboard', async (req) => {
   const profileId: IndustryProfileId = policy?.profileId ?? 'FINANCE_SOX_PCI';
   const profile = getIndustryProfile(profileId);
 
-  // Evaluate every current page in space live against policy & stored ledger
   const pageRows = await Promise.all(
     spaceListing.pages.map(async (doc) => {
       const [ledger, capas] = await Promise.all([
@@ -507,35 +668,22 @@ resolver.define('getSpaceDashboard', async (req) => {
         getPageCapas(doc.pageId),
       ]);
       const cached = trackedMap[doc.pageId];
-      // Use lightweight TWG snapshot only for first 5 pages to stay well within Forge timeout
-      const fallbackTwg = {
-        queriedAt: new Date().toISOString(),
-        available: false,
-        source: 'partial-fallback' as const,
-        warnings: [],
-        creator: [],
-        owners: [],
-        contributors: [],
-        linkedPages: [],
-        actorTeams: [],
-        spaceTeams: [],
-        relatedJiraItems: [],
-        relatedPagesByContributors: [],
-        snapshotHash: '0'.repeat(64),
-      };
       const evalReport = evaluateSopCompliance({
         doc,
         profileId,
-        twg: fallbackTwg,
+        twg: { ...EMPTY_TWG_FALLBACK, queriedAt: new Date().toISOString() },
         ledgerEntries: ledger,
         linkedCapas: capas,
         currentActorAccountId: accountId,
       });
       const chain = verifyLedgerChain(ledger);
+      const isControlledSop =
+        isControlledSopTitle(doc.title) || ledger.length > 0 || capas.length > 0;
       return {
         pageId: doc.pageId,
         title: doc.title,
         version: doc.version,
+        isControlledSop,
         state: evalReport.state,
         score: evalReport.score,
         criticalFailures: evalReport.criticalFailures,
@@ -544,6 +692,7 @@ resolver.define('getSpaceDashboard', async (req) => {
         isOrphanSop: cached?.isOrphanSop ?? false,
         linkedPageCount: cached?.linkedPageCount ?? 0,
         openCapaCount: evalReport.impactSummary.openCapaCount,
+        capaKeys: capas.map((c) => c.issueKey),
         ledgerCount: ledger.length,
         chainValid: chain.valid,
         headHash: chain.headHash,
@@ -554,27 +703,27 @@ resolver.define('getSpaceDashboard', async (req) => {
     })
   );
 
-  // Enrich space-level Teamwork Graph teams & actor context once
-  const firstPageId = spaceListing.pages[0]?.pageId ?? '';
-  const spaceTwg = firstPageId
+  const firstControlled =
+    pageRows.find((r) => r.isControlledSop) ?? pageRows[0];
+  const spaceTwg = firstControlled
     ? await fetchTwgImpactSnapshot({
         cloudId,
-        pageId: firstPageId,
+        pageId: firstControlled.pageId,
         spaceId,
         actorAccountId: accountId,
       })
     : null;
 
-  const totals = {
-    totalPages: pageRows.length,
-    compliantCount: pageRows.filter((r) => r.state === 'COMPLIANT').length,
-    driftCount: pageRows.filter((r) => r.state === 'DRIFT_DETECTED').length,
-    actionRequiredCount: pageRows.filter((r) => r.state === 'ACTION_REQUIRED').length,
-    pendingReviewCount: pageRows.filter((r) => r.state === 'PENDING_REVIEW').length,
-    totalLedgerEntries: pageRows.reduce((sum, r) => sum + r.ledgerCount, 0),
-    brokenChains: pageRows.filter((r) => !r.chainValid).length,
-    openCapas: pageRows.reduce((sum, r) => sum + r.openCapaCount, 0),
-  };
+  const allSpaceCapaKeys = new Set(pageRows.flatMap((r) => r.capaKeys));
+  const twgCapaItems = spaceTwg
+    ? spaceTwg.relatedJiraItems.filter(
+        (item) =>
+          allSpaceCapaKeys.has(item.key) || /\[sop capa\]/i.test(item.summary)
+      )
+    : [];
+  const otherJiraCount = spaceTwg
+    ? Math.max(0, spaceTwg.relatedJiraItems.length - twgCapaItems.length)
+    : 0;
 
   return {
     spaceId,
@@ -600,7 +749,6 @@ resolver.define('getSpaceDashboard', async (req) => {
       regulations: p.regulations,
       reviewCycleDays: p.reviewCycleDays,
     })),
-    totals,
     pages: pageRows,
     twgOverview: spaceTwg
       ? {
@@ -608,8 +756,9 @@ resolver.define('getSpaceDashboard', async (req) => {
           actorTeamCount: spaceTwg.actorTeams.length,
           actorTeams: spaceTwg.actorTeams,
           spaceTeams: spaceTwg.spaceTeams,
-          jiraItemCount: spaceTwg.relatedJiraItems.length,
-          relatedJiraItems: spaceTwg.relatedJiraItems.slice(0, 8),
+          suggestedReviewers: spaceTwg.suggestedReviewers,
+          capaJiraItems: twgCapaItems,
+          otherJiraCount,
         }
       : null,
     jira: jiraProjects,
@@ -627,14 +776,13 @@ resolver.define('updateSpacePolicy', async (req) => {
   if (!spaceId) throw new Error('Missing Confluence space context.');
   const profile = getIndustryProfile(payload.profileId);
 
-  const saved = await saveSpacePolicy({
+  return saveSpacePolicy({
     spaceId,
     profileId: profile.id,
     defaultJiraProjectKey: payload.defaultJiraProjectKey || undefined,
     updatedAt: new Date().toISOString(),
     updatedByAccountId: accountId,
   });
-  return saved;
 });
 
 resolver.define('getBannerSummary', async (req) => {
@@ -654,6 +802,13 @@ resolver.define('getBannerSummary', async (req) => {
       (e) =>
         e.eventType === 'ATTESTED' || e.eventType === 'ATTESTED_WITH_EXCEPTION'
     );
+  const cascadingRiskCount = workspace.downstreamDependencyRisks.filter(
+    (d) =>
+      d.state === 'ACTION_REQUIRED' ||
+      d.state === 'DRIFT_DETECTED' ||
+      d.openCapaCount > 0
+  ).length;
+
   return {
     title: workspace.doc.title,
     version: workspace.doc.version,
@@ -669,6 +824,8 @@ resolver.define('getBannerSummary', async (req) => {
     ownerNames: workspace.twg.owners.map((o) => o.name),
     linkedPageCount: workspace.twg.linkedPages.length,
     openCapaCount: workspace.evaluation.impactSummary.openCapaCount,
+    cascadingRiskCount,
+    driftDiffSummary: workspace.driftDiff?.summary ?? null,
     latestAttestation: latestAttestation
       ? {
           actorDisplayName: latestAttestation.actorDisplayName,
@@ -682,7 +839,7 @@ resolver.define('getBannerSummary', async (req) => {
 
 /**
  * Trigger handler for avi:confluence:updated:page
- * Automatically records cryptographic drift entries whenever a previously attested SOP changes.
+ * Automatically records cryptographic drift entries whenever a previously enrolled SOP changes.
  */
 export async function onPageUpdated(event: {
   eventType?: string;
@@ -694,10 +851,7 @@ export async function onPageUpdated(event: {
 
   try {
     const existingLedger = await getPageLedger(pageId);
-    if (existingLedger.length === 0) {
-      // Only auto-track pages that have been enrolled in SOP Compliance Ledger
-      return;
-    }
+    if (existingLedger.length === 0) return;
 
     const doc = await fetchSopDocument(pageId, 'app');
     const profileId = await getEffectiveProfileId(doc.spaceId);
@@ -710,6 +864,17 @@ export async function onPageUpdated(event: {
     ) {
       return;
     }
+
+    const diff = await computeDriftDiffForPage({
+      pageId: doc.pageId,
+      currentVersion: doc.version,
+      currentContentSha256: contentSha256,
+      currentBodyHtml: doc.bodyStorageHtml,
+    });
+
+    const driftNote = diff
+      ? `Automated drift on v${doc.version}: ${diff.summary}`
+      : `Automated drift detected on Confluence update to v${doc.version}; prior attestation invalidated until independent review.`;
 
     const nextEntry = appendLedgerEntry(existingLedger, {
       eventType: 'DRIFT_DETECTED',
@@ -726,7 +891,7 @@ export async function onPageUpdated(event: {
       twgSnapshotHash: '0'.repeat(64),
       complianceScore: lastEntry.complianceScore,
       failedRuleIds: [],
-      note: `Automated drift detected on Confluence update to v${doc.version}; prior attestation invalidated until independent review.`,
+      note: driftNote,
     });
 
     await savePageLedger(pageId, [...existingLedger, nextEntry]);

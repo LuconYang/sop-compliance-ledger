@@ -91,6 +91,36 @@ export interface TwgJiraItem {
   dueAt?: string;
   resolvedAt?: string;
   webUrl?: string;
+  relation?: 'assigned' | 'reported';
+}
+
+export interface SuggestedReviewer {
+  ari: string;
+  accountId?: string;
+  name: string;
+  teamName: string;
+}
+
+export interface DriftDiffReport {
+  baselineVersion: number;
+  currentVersion: number;
+  addedLines: string[];
+  removedLines: string[];
+  unchangedCount: number;
+  summary: string;
+}
+
+export interface DownstreamDependencyRisk {
+  pageId: string;
+  title: string;
+  version: number;
+  state: ComplianceState;
+  score: number;
+  criticalFailures: number;
+  highFailures: number;
+  openCapaCount: number;
+  openCapaKeys: string[];
+  webUrl?: string;
 }
 
 export interface TwgImpactSnapshot {
@@ -104,6 +134,7 @@ export interface TwgImpactSnapshot {
   linkedPages: TwgLinkedPage[];
   actorTeams: TwgTeam[];
   spaceTeams: TwgTeam[];
+  suggestedReviewers: SuggestedReviewer[];
   relatedJiraItems: TwgJiraItem[];
   relatedPagesByContributors: TwgLinkedPage[];
   snapshotHash: string;
@@ -214,6 +245,8 @@ export interface EvidencePack {
     reviewCycleDays: number;
   };
   evaluation: SopEvaluationReport;
+  driftDiff?: DriftDiffReport;
+  downstreamDependencyRisks?: DownstreamDependencyRisk[];
   teamworkGraphImpact: TwgImpactSnapshot;
   linkedCapas: LinkedCapaRecord[];
   auditLedger: {

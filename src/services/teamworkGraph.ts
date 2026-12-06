@@ -1,6 +1,7 @@
 import api from '@forge/api';
 import { computeTwgSnapshotHash } from '../domain/ledger';
 import {
+  SuggestedReviewer,
   TwgImpactSnapshot,
   TwgJiraItem,
   TwgLinkedPage,
@@ -134,7 +135,10 @@ function mapTeams(edges?: Array<{ node?: RawTeamNode }>): TwgTeam[] {
   return out;
 }
 
-function mapJiraItems(edges?: Array<{ node?: RawJiraNode }>): TwgJiraItem[] {
+function mapJiraItems(
+  edges: Array<{ node?: RawJiraNode }> | undefined,
+  relation: 'assigned' | 'reported'
+): TwgJiraItem[] {
   const seen = new Set<string>();
   const out: TwgJiraItem[] = [];
   for (const edge of edges ?? []) {
@@ -150,9 +154,29 @@ function mapJiraItems(edges?: Array<{ node?: RawJiraNode }>): TwgJiraItem[] {
       dueAt: n.dueAt,
       resolvedAt: n.resolvedAt,
       webUrl: n.webUrl,
+      relation,
     });
   }
   return out;
+}
+
+function mergeJiraItems(
+  reported: TwgJiraItem[],
+  assigned: TwgJiraItem[]
+): TwgJiraItem[] {
+  const map = new Map<string, TwgJiraItem>();
+  // Reported items first so newly opened SOP CAPA tickets appear prominently
+  for (const item of [...reported, ...assigned]) {
+    if (!map.has(item.ari)) {
+      map.set(item.ari, item);
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => {
+    const aCapa = /\[sop capa\]/i.test(a.summary) ? 0 : 1;
+    const bCapa = /\[sop capa\]/i.test(b.summary) ? 0 : 1;
+    if (aCapa !== bCapa) return aCapa - bCapa;
+    return a.key.localeCompare(b.key);
+  });
 }
 
 const PAGE_GOVERNANCE_QUERY = `
@@ -228,6 +252,25 @@ const USER_CONTEXT_QUERY_WITH_STATUS = `
         }
       }
     }
+    atlassianUserReportedJiraWorkItems(userId: $userAri, first: 15) {
+      edges {
+        node {
+          __typename
+          ... on JiraWorkItem {
+            id
+            issueId
+            key
+            summary
+            dueAt
+            resolvedAt
+            webUrl
+            status {
+              name
+            }
+          }
+        }
+      }
+    }
     atlassianUserAssignedJiraWorkItems(userId: $userAri, first: 15) {
       edges {
         node {
@@ -275,6 +318,22 @@ const USER_CONTEXT_QUERY_SCALAR_FALLBACK = `
             displayName
             description
             profileUrl
+          }
+        }
+      }
+    }
+    atlassianUserReportedJiraWorkItems(userId: $userAri, first: 15) {
+      edges {
+        node {
+          __typename
+          ... on JiraWorkItem {
+            id
+            issueId
+            key
+            summary
+            dueAt
+            resolvedAt
+            webUrl
           }
         }
       }
@@ -330,11 +389,82 @@ const SPACE_TEAMS_QUERY = `
   }
 `;
 
+const TEAM_MEMBERS_QUERY = `
+  query sopledger_teamMembers($teamAri: ID!) {
+    atlassianTeamMembers(teamAri: $teamAri, first: 10) {
+      edges {
+        node {
+          __typename
+          ... on AtlassianUser {
+            id
+            accountId
+            name
+          }
+        }
+      }
+    }
+  }
+`;
+
+const GOVERNANCE_TEAM_PATTERN =
+  /(legal|vault|risk|compliance|security|audit|quality|qa|governance|atlas)/i;
+
+async function discoverIndependentReviewers(params: {
+  teams: TwgTeam[];
+  excludeAccountIds: Set<string>;
+}): Promise<SuggestedReviewer[]> {
+  const prioritized = [...params.teams].sort((a, b) => {
+    const aGov = GOVERNANCE_TEAM_PATTERN.test(
+      `${a.displayName} ${a.description ?? ''}`
+    )
+      ? 0
+      : 1;
+    const bGov = GOVERNANCE_TEAM_PATTERN.test(
+      `${b.displayName} ${b.description ?? ''}`
+    )
+      ? 0
+      : 1;
+    return aGov - bGov;
+  });
+
+  const targetTeams = prioritized.slice(0, 3);
+  if (targetTeams.length === 0) return [];
+
+  const responses = await Promise.all(
+    targetTeams.map(async (team) => {
+      const res = await queryTwg<{
+        atlassianTeamMembers?: { edges?: Array<{ node?: RawUserNode }> };
+      }>('sopledger_teamMembers', TEAM_MEMBERS_QUERY, { teamAri: team.ari });
+      return { team, members: mapPeople(res.data?.atlassianTeamMembers?.edges) };
+    })
+  );
+
+  const seenAri = new Set<string>();
+  const reviewers: SuggestedReviewer[] = [];
+  for (const { team, members } of responses) {
+    for (const member of members) {
+      if (seenAri.has(member.ari)) continue;
+      if (member.accountId && params.excludeAccountIds.has(member.accountId)) {
+        continue;
+      }
+      seenAri.add(member.ari);
+      reviewers.push({
+        ari: member.ari,
+        accountId: member.accountId,
+        name: member.name,
+        teamName: team.displayName,
+      });
+    }
+  }
+  return reviewers.slice(0, 8);
+}
+
 export async function fetchTwgImpactSnapshot(params: {
   cloudId: string;
   pageId: string;
   spaceId: string;
   actorAccountId: string;
+  excludeEditorAccountId?: string;
 }): Promise<TwgImpactSnapshot> {
   const queriedAt = new Date().toISOString();
   const warnings: string[] = [];
@@ -350,6 +480,7 @@ export async function fetchTwgImpactSnapshot(params: {
       linkedPages: [],
       actorTeams: [],
       spaceTeams: [],
+      suggestedReviewers: [],
       relatedJiraItems: [],
       relatedPagesByContributors: [],
     };
@@ -389,6 +520,9 @@ export async function fetchTwgImpactSnapshot(params: {
 
   type UserCrossProductPayload = {
     atlassianUserInTeams?: { edges?: Array<{ node?: RawTeamNode }> };
+    atlassianUserReportedJiraWorkItems?: {
+      edges?: Array<{ node?: RawJiraNode }>;
+    };
     atlassianUserAssignedJiraWorkItems?: {
       edges?: Array<{ node?: RawJiraNode }>;
     };
@@ -403,7 +537,6 @@ export async function fetchTwgImpactSnapshot(params: {
       { userAri }
     );
     if (!userRes.data && userRes.error) {
-      // Fallback without nested status selection if JiraWorkItemStatus shape differs
       const fallback = await queryTwg<UserCrossProductPayload>(
         'sopledger_userCrossProductScalar',
         USER_CONTEXT_QUERY_SCALAR_FALLBACK,
@@ -419,6 +552,32 @@ export async function fetchTwgImpactSnapshot(params: {
     }
   }
 
+  const actorTeams = mapTeams(userRes.data?.atlassianUserInTeams?.edges);
+  const spaceTeams = mapTeams(spaceTeamsRes.data?.atlassianTeamsBySpace?.edges);
+  const contributors = mapPeople(pageGovRes.data?.confluencePageContributors?.edges);
+
+  const excludeAccountIds = new Set<string>();
+  if (params.excludeEditorAccountId) {
+    excludeAccountIds.add(params.excludeEditorAccountId);
+  }
+  if (params.actorAccountId) {
+    excludeAccountIds.add(params.actorAccountId);
+  }
+
+  const suggestedReviewers = await discoverIndependentReviewers({
+    teams: [...spaceTeams, ...actorTeams],
+    excludeAccountIds,
+  });
+
+  const reportedJira = mapJiraItems(
+    userRes.data?.atlassianUserReportedJiraWorkItems?.edges,
+    'reported'
+  );
+  const assignedJira = mapJiraItems(
+    userRes.data?.atlassianUserAssignedJiraWorkItems?.edges,
+    'assigned'
+  );
+
   const available = Boolean(pageGovRes.data || userRes.data);
   const base = {
     available,
@@ -426,16 +585,15 @@ export async function fetchTwgImpactSnapshot(params: {
     warnings,
     creator: mapPeople(pageGovRes.data?.confluencePageCreator?.edges),
     owners: mapPeople(pageGovRes.data?.confluencePageOwners?.edges),
-    contributors: mapPeople(pageGovRes.data?.confluencePageContributors?.edges),
+    contributors,
     linkedPages: mapPages(
       pageGovRes.data?.confluencePageLinkedConfluencePages?.edges,
       params.pageId
     ),
-    actorTeams: mapTeams(userRes.data?.atlassianUserInTeams?.edges),
-    spaceTeams: mapTeams(spaceTeamsRes.data?.atlassianTeamsBySpace?.edges),
-    relatedJiraItems: mapJiraItems(
-      userRes.data?.atlassianUserAssignedJiraWorkItems?.edges
-    ),
+    actorTeams,
+    spaceTeams,
+    suggestedReviewers,
+    relatedJiraItems: mergeJiraItems(reportedJira, assignedJira),
     relatedPagesByContributors: mapPages(
       userRes.data?.atlassianUserContent?.edges,
       params.pageId

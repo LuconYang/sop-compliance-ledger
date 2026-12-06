@@ -25,6 +25,7 @@ const BASE_TWG: TwgImpactSnapshot = {
   ],
   actorTeams: [{ ari: 'ari:cloud:identity::team/risk-1', displayName: 'Model Risk Governance' }],
   spaceTeams: [],
+  suggestedReviewers: [],
   relatedJiraItems: [],
   relatedPagesByContributors: [],
   snapshotHash: 'a'.repeat(64),

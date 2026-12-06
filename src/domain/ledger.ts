@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { getIndustryProfile } from './profiles';
 import {
   ChainVerificationResult,
+  DownstreamDependencyRisk,
+  DriftDiffReport,
   EvidencePack,
   IndustryProfileId,
   LedgerEntry,
@@ -169,6 +171,8 @@ export function buildEvidencePack(params: {
   twg: TwgImpactSnapshot;
   linkedCapas: LinkedCapaRecord[];
   entries: LedgerEntry[];
+  driftDiff?: DriftDiffReport;
+  downstreamDependencyRisks?: DownstreamDependencyRisk[];
   generatedAt?: string;
 }): EvidencePack {
   const profile = getIndustryProfile(params.evaluation.profileId);
@@ -195,6 +199,10 @@ export function buildEvidencePack(params: {
       reviewCycleDays: profile.reviewCycleDays,
     },
     evaluation: params.evaluation,
+    ...(params.driftDiff ? { driftDiff: params.driftDiff } : {}),
+    ...(params.downstreamDependencyRisks && params.downstreamDependencyRisks.length > 0
+      ? { downstreamDependencyRisks: params.downstreamDependencyRisks }
+      : {}),
     teamworkGraphImpact: params.twg,
     linkedCapas: params.linkedCapas,
     auditLedger: {
@@ -243,6 +251,27 @@ export function formatEvidenceMarkdown(pack: EvidencePack): string {
     `- **Linked Confluence SOPs**: ${pack.teamworkGraphImpact.linkedPages.length}`,
     `- **Tracked Jira CAPA Tickets**: ${pack.linkedCapas.length}`,
     `- **TWG Snapshot SHA-256**: \`${pack.teamworkGraphImpact.snapshotHash}\``,
+    ...(pack.downstreamDependencyRisks && pack.downstreamDependencyRisks.length > 0
+      ? [
+          ``,
+          `## Cascading Downstream SOP Compliance Risks`,
+          ``,
+          ...pack.downstreamDependencyRisks.map(
+            (d) =>
+              `- **${d.title}** (v${d.version}): \`${d.state}\` (${d.score}/100, ${d.criticalFailures} CRITICAL, ${d.openCapaCount} open CAPA${d.openCapaKeys.length ? `: ${d.openCapaKeys.join(', ')}` : ''})`
+          ),
+        ]
+      : []),
+    ...(pack.driftDiff
+      ? [
+          ``,
+          `## Clause-Level Compliance Drift Diff (v${pack.driftDiff.baselineVersion} -> v${pack.driftDiff.currentVersion})`,
+          ``,
+          `- **Summary**: ${pack.driftDiff.summary}`,
+          ...pack.driftDiff.removedLines.map((l) => `- \`- ${l}\``),
+          ...pack.driftDiff.addedLines.map((l) => `- \`+ ${l}\``),
+        ]
+      : []),
     ``,
     `## Cryptographic Hash-Chain Ledger`,
     ``,

@@ -26,14 +26,23 @@ export interface SpaceTrackedSopSummary {
   webUrl?: string;
 }
 
+export interface AttestedTextSnapshot {
+  version: number;
+  contentSha256: string;
+  normalizedText: string;
+  attestedAt: string;
+}
+
 const KEYS = {
   spacePolicy: (spaceId: string) => `policy:space:${spaceId}`,
   pageLedger: (pageId: string) => `ledger:page:${pageId}`,
   pageCapas: (pageId: string) => `capas:page:${pageId}`,
   spaceIndex: (spaceId: string) => `index:space:${spaceId}`,
+  attestedSnapshot: (pageId: string) => `snapshot:attested:${pageId}`,
 };
 
 const MAX_LEDGER_ENTRIES_PER_PAGE = 120;
+const MAX_SNAPSHOT_CHARS = 24000;
 
 export async function getSpacePolicy(
   spaceId: string
@@ -110,4 +119,24 @@ export async function upsertSpaceTrackedSop(
   const map = await getSpaceTrackedSops(spaceId);
   map[summary.pageId] = summary;
   await kvs.set(KEYS.spaceIndex(spaceId), map);
+}
+
+export async function getAttestedTextSnapshot(
+  pageId: string
+): Promise<AttestedTextSnapshot | null> {
+  if (!pageId) return null;
+  const snap = await kvs.get<AttestedTextSnapshot>(KEYS.attestedSnapshot(pageId));
+  return snap ?? null;
+}
+
+export async function saveAttestedTextSnapshot(
+  pageId: string,
+  snapshot: AttestedTextSnapshot
+): Promise<void> {
+  if (!pageId) return;
+  const bounded: AttestedTextSnapshot = {
+    ...snapshot,
+    normalizedText: snapshot.normalizedText.slice(0, MAX_SNAPSHOT_CHARS),
+  };
+  await kvs.set(KEYS.attestedSnapshot(pageId), bounded);
 }
